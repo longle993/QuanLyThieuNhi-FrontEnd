@@ -12,7 +12,7 @@ module.exports = ({ config }) => {
     android: {
       ...config.android,
       package: "com.checkinapp.mobile.preview",
-      versionCode: 3,
+      versionCode: config.android.versionCode,
       blockedPermissions: ["android.permission.RECORD_AUDIO"],
     },
     plugins: [

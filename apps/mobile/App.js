@@ -1,7 +1,5 @@
-import DashboardWidgets from "./DashboardWidgets";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Image,
   ActivityIndicator,
   Alert,
   Pressable,
@@ -26,12 +24,13 @@ import {
   Inter_600SemiBold,
 } from "@expo-google-fonts/inter";
 
-const BASE =
+const BASE = (
   process.env.EXPO_PUBLIC_API_URL ||
   (Platform.OS === "android"
-    ? "http://10.0.2.2:5080/api/v1"
-    : "http://localhost:5080/api/v1");
+    ? "http://10.0.2.2:5020/api/v1"
+    : "http://localhost:5020/api/v1")).replace(/\/+$/, "");
 const LAN_PREVIEW = process.env.EXPO_PUBLIC_LAN_PREVIEW === "1";
+const REFRESH_KEY = "qltn-checkin-refresh-v1";
 const T = {
   background: "#faf7f2",
   surface: "#fff",
@@ -52,7 +51,7 @@ const localToday = () =>
     day: "2-digit",
   }).format(new Date());
 const time = (s) =>
-  new Date(s.endsWith("Z") ? s : s + "Z").toLocaleTimeString("vi-VN", {
+  new Date(s).toLocaleTimeString("vi-VN", {
     timeZone: "Asia/Ho_Chi_Minh",
     hour: "2-digit",
     minute: "2-digit",
@@ -98,13 +97,10 @@ export default function App() {
     Inter_600SemiBold,
   });
   const [user, setUser] = useState(null),
-    [token, setToken] = useState(null),
     [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false),
     [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
-    [name, setName] = useState(""),
-    [register, setRegister] = useState(false),
     [error, setError] = useState(""),
     [sessions, setSessions] = useState([]),
     [session, setSession] = useState(null),
@@ -119,11 +115,11 @@ export default function App() {
     [screen,setScreen]=useState("home"),[yearId,setYearId]=useState(""),[years,setYears]=useState([]),[preferredClass,setPreferredClass]=useState(""),[calendarRows,setCalendarRows]=useState([]);
   const tokenRef = useRef(null),
     refreshRef = useRef(null),
+    signingOut = useRef(false),
     gate = useRef(false),
     pending = useRef(null);
   function accept(data) {
     tokenRef.current = data.accessToken;
-    setToken(data.accessToken);
     setUser(data.user);
   }
   async function raw(path, body, access, method) {
@@ -167,42 +163,53 @@ export default function App() {
   async function renew() {
     if (!refreshRef.current)
       refreshRef.current = (async () => {
-        const refreshToken = await SecureStore.getItemAsync("ci-refresh");
-        if (!refreshToken) throw new Error("Vui lòng đăng nhập.");
+        const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
+        if (!refreshToken) throw Object.assign(new Error("Vui lòng đăng nhập."), { status: 401 });
         const data = await raw("/auth/refresh", {
           client: "mobile",
           refreshToken,
         });
-        await SecureStore.setItemAsync("ci-refresh", data.refreshToken);
-        accept(data);
+        if (!signingOut.current) {
+          await SecureStore.setItemAsync(REFRESH_KEY, data.refreshToken);
+          if (!signingOut.current) accept(data);
+        }
         return data.accessToken;
       })().finally(() => (refreshRef.current = null));
     return refreshRef.current;
   }
   async function request(path, body, method) {
+    const access = tokenRef.current;
     try {
-      return await raw(path, body, tokenRef.current, method);
-    } catch (e) {
-      if (e.status === 401) {
-        try {
-          let fresh = await renew();
-          return await raw(path, body, fresh, method);
-        } catch {
-          await logout(false);
-          throw new Error("Phiên đã hết hạn. Đăng nhập lại.");
-        }
-      }
-      throw e;
+      return await raw(path, body, access, method);
+    } catch (error) {
+      if (error.status !== 401) throw error;
     }
+
+    if (signingOut.current) throw new Error("Đang đăng xuất.");
+    let fresh = tokenRef.current;
+    try {
+      if (fresh === access) fresh = await renew();
+    } catch (error) {
+      if (error.status === 401) {
+        await logout(false);
+        throw new Error("Phiên đã hết hạn. Đăng nhập lại.");
+      }
+      throw error;
+    }
+    if (signingOut.current) throw new Error("Đang đăng xuất.");
+    return raw(path, body, fresh, method);
   }
   useEffect(() => {
     renew()
-      .catch(() => {})
+      .catch(async (error) => {
+        if (error.status === 401) await SecureStore.deleteItemAsync(REFRESH_KEY);
+        else setError(error.message);
+      })
       .finally(() => setReady(true));
   }, []);
   useEffect(() => {
     if (user) loadSessions();
-  }, [user]);
+  }, [user?.id]);
   useEffect(() => {
     setCamera(false);
     setResult(null);
@@ -216,20 +223,14 @@ export default function App() {
     setBusy(true);
     setError("");
     try {
-      if (register) {
-        await raw("/auth/register", { email, password, fullName: name });
-        setRegister(false);
-        Alert.alert("Đã gửi đăng ký", "Vui lòng chờ admin duyệt tài khoản.");
-      } else {
-        const data = await raw("/auth/login", {
-          email,
-          password,
-          client: "mobile",
-        });
-        await SecureStore.setItemAsync("ci-refresh", data.refreshToken);
-        accept(data);
-        setPassword("");
-      }
+      const data = await raw("/auth/login", {
+        email: email.trim(),
+        password,
+        client: "mobile",
+      });
+      await SecureStore.setItemAsync(REFRESH_KEY, data.refreshToken);
+      accept(data);
+      setPassword("");
     } catch (e) {
       setError(e.message);
     } finally {
@@ -237,18 +238,29 @@ export default function App() {
     }
   }
   async function logout(remote = true) {
+    if (signingOut.current) return;
+    signingOut.current = true;
     setCamera(false);
     try {
-      if (remote) await raw("/auth/logout", {}, tokenRef.current);
+      const inFlight = refreshRef.current;
+      const renewedAccess = await inFlight?.catch(() => null);
+      if (remote) {
+        try {
+          await raw("/auth/logout", undefined, renewedAccess ?? tokenRef.current, "POST");
+        } catch (error) {
+          if (error.status !== 401 || inFlight) throw error;
+          await raw("/auth/logout", undefined, await renew(), "POST");
+        }
+      }
     } catch {
     } finally {
-      await SecureStore.deleteItemAsync("ci-refresh");
+      await SecureStore.deleteItemAsync(REFRESH_KEY).catch((error) => setError(error.message));
       tokenRef.current = null;
-      setToken(null);
+      signingOut.current = false;
       setUser(null);
       setSession(null);
       setSessions([]);
-      setRoster([]);setYearId("");setYears([]);setPreferredClass("");setScreen("home");setCalendarRows([]);
+      setRoster([]);setTeacherRoster([]);pending.current=null;gate.current=false;setYearId("");setYears([]);setPreferredClass("");setScreen("home");setCalendarRows([]);
     }
   }
   async function loadSessions(selectedYear=yearId) {
@@ -283,7 +295,7 @@ export default function App() {
     }
   }
   async function scan(credential, type = "qr", retry = false) {
-    if(!retry && ((screen==="glv")!==credential.trim().startsWith("CG1-"))){setError(screen==="glv"?"Cần thẻ giáo lý viên.":"Cần thẻ thiếu nhi.");return;}
+    if (!session || (retry && !pending.current) || (!retry && !credential.trim())) return;
     if (gate.current && !retry) return;
     gate.current = true;
     setCamera(false);
@@ -307,7 +319,7 @@ export default function App() {
       await loadRoster(session.id);
     } catch (e) {
       setError((e.status ? "" : "Chưa xác nhận: ") + e.message);
-      if (e.status) pending.current = null;
+      if (e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429) pending.current = null;
     } finally {
       setBusy(false);
     }
@@ -344,23 +356,11 @@ export default function App() {
         >
           <Brand />
           <Text style={s.title}>
-            {register ? "Đăng ký tài khoản" : "Đăng nhập"}
+            Đăng nhập
           </Text>
           <Text style={s.muted}>
-            Tài khoản cần được admin duyệt trước khi sử dụng.
+            Dùng tài khoản QuanLyThieuNhi đã được quản trị viên kích hoạt.
           </Text>
-          {register && (
-            <>
-              <Text style={s.label}>Họ và tên</Text>
-              <TextInput
-                style={s.input}
-                value={name}
-                onChangeText={setName}
-                autoFocus
-                accessibilityLabel="Họ và tên"
-              />
-            </>
-          )}
           <Text style={s.label}>Email</Text>
           <TextInput
             style={s.input}
@@ -377,7 +377,7 @@ export default function App() {
             value={password}
             onChangeText={setPassword}
             secureTextEntry
-            autoComplete={register ? "new-password" : "current-password"}
+            autoComplete="current-password"
             accessibilityLabel="Mật khẩu"
           />
           {!!error && (
@@ -386,55 +386,12 @@ export default function App() {
             </Text>
           )}
           <Button
-            disabled={busy || !email || !password || (register && !name)}
+            disabled={busy || !email || !password}
             onPress={login}
           >
-            {busy ? "Đang xử lý…" : register ? "Gửi đăng ký" : "Đăng nhập"}
+            {busy ? "Đang xử lý…" : "Đăng nhập"}
           </Button>
-          <Button
-            secondary
-            onPress={() => {
-              setRegister(!register);
-              setError("");
-            }}
-          >
-            {register ? "Đã có tài khoản" : "Chưa có tài khoản? Đăng ký"}
-          </Button>
-          <Text style={s.note}>
-            Mật khẩu đăng ký cần từ 12 ký tự, có chữ và số.
-          </Text>
-          {LAN_PREVIEW && (
-            <>
-              <Text style={s.note}>API cài thử: {BASE}</Text>
-              <Button
-                secondary
-                onPress={async () => {
-                  const controller = new AbortController();
-                  const timer = setTimeout(() => controller.abort(), 10000);
-                  try {
-                    const response = await fetch(
-                      BASE + "/web-settings",
-                      { signal: controller.signal },
-                    );
-                    if (!response.ok || typeof (await response.json()).name !== "string") throw new Error();
-                    Alert.alert(
-                      "Kết nối thành công",
-                      "API đã phản hồi thành công.",
-                    );
-                  } catch {
-                    Alert.alert(
-                      "Chưa kết nối được",
-                      "Kiểm tra kết nối mạng và máy chủ API đang chạy.",
-                    );
-                  } finally {
-                    clearTimeout(timer);
-                  }
-                }}
-              >
-                Kiểm tra kết nối API
-              </Button>
-            </>
-          )}
+          {LAN_PREVIEW && <Text style={s.note}>API cài thử: {BASE}</Text>}
         </ScrollView>
       </SafeAreaView>
     );
@@ -444,7 +401,7 @@ export default function App() {
       .sort((a, b) =>
         String(b.recordedAtUtc).localeCompare(String(a.recordedAtUtc)),
       );
-  const checkInAllowed = (BigInt(user.permissions) & (1n << 11n)) !== 0n;
+  const checkInAllowed = (BigInt(user.permissions ?? "0") & (1n << 11n)) !== 0n;
   return (
     <SafeAreaView style={s.safe}>
       <StatusBar style="dark" />
@@ -461,7 +418,7 @@ export default function App() {
         keyboardShouldPersistTaps="handled"
         refreshControl={undefined}
       >
-        {screen==="attendance"?<View style={s.card}><Text style={s.title}>Điểm danh</Text><Button onPress={()=>setScreen("hs")}>Điểm danh thiếu nhi</Button><Button onPress={()=>setScreen("glv")}>Điểm danh giáo lý viên</Button></View>:screen==="calendar"?<View style={s.card}><Text style={s.title}>Lịch điểm danh</Text><Text style={s.note}>Năm học: {years.find(y=>y.id===yearId)?.name||"Chưa chọn"}</Text><Button secondary onPress={async()=>{if(!yearId)return;const from=localToday(),until=new Date(Date.now()+7*86400000).toISOString().slice(0,10);try{const data=await request(`/attendance-sessions?from=${from}&until=${until}&yearId=${yearId}`);setCalendarRows(data.items);}catch(e){setError(e.message);}}}>Xem lịch 7 ngày</Button>{calendarRows.map(x=><View style={s.row} key={x.id}><Text style={s.note}>{x.date} · {x.className} · {time(x.opensAtUtc)}–{time(x.closesAtUtc)} · {x.studentAttendanceEnabled?"HS ":""}{x.catechistAttendanceEnabled?"GLV":""}{x.cancelled?" · Hủy":""}</Text></View>)}</View>:screen==="other"?<View style={s.card}><Text style={s.title}>Năm học và tài khoản</Text><Text style={s.note}>CheckInApp 0.2.0 · Android build 3</Text>{years.map(y=><Button key={y.id} secondary onPress={()=>{setSession(null);setPreferredClass("");setYearId(y.id);loadSessions(y.id);}}>{y.name}{yearId===y.id?" ✓":""}</Button>)}<Button secondary onPress={async()=>{await SecureStore.deleteItemAsync("ci-class-"+user.id);setPreferredClass("");Alert.alert("Đã xóa lựa chọn đã nhớ");}}>Xóa lớp đã nhớ</Button><Button onPress={()=>logout()}>Đăng xuất</Button></View>:screen==="home"?<View style={s.card}><Text style={s.title}>Tổng quan</Text><Text style={s.note}>Năm học: {years.find(y=>y.id===yearId)?.name||"Chọn trong Khác"}</Text><Button onPress={()=>{setScreen("hs");setSession(null);}}>Điểm danh thiếu nhi</Button><Button onPress={()=>{setScreen("glv");setSession(null);}}>Điểm danh giáo lý viên</Button><DashboardWidgets request={request} user={user} sessions={sessions} yearName={years.find(y=>y.id===yearId)?.name} navigate={setScreen}/></View>:session ? (
+        {screen==="attendance"?<View style={s.card}><Text style={s.title}>Điểm danh</Text><Button onPress={()=>setScreen("hs")}>Điểm danh thiếu nhi</Button><Button onPress={()=>setScreen("glv")}>Điểm danh giáo lý viên</Button></View>:screen==="calendar"?<View style={s.card}><Text style={s.title}>Lịch điểm danh</Text><Text style={s.note}>Năm học: {years.find(y=>y.id===yearId)?.name||"Chưa chọn"}</Text><Button secondary onPress={async()=>{if(!yearId)return;const from=localToday(),until=new Date(Date.now()+7*86400000).toISOString().slice(0,10);try{const data=await request(`/attendance-sessions?from=${from}&until=${until}&yearId=${yearId}`);setCalendarRows(data.items);}catch(e){setError(e.message);}}}>Xem lịch 7 ngày</Button>{calendarRows.map(x=><View style={s.row} key={x.id}><Text style={s.note}>{x.date} · {x.className} · {time(x.opensAtUtc)}–{time(x.closesAtUtc)} · {x.studentAttendanceEnabled?"HS ":""}{x.catechistAttendanceEnabled?"GLV":""}{x.cancelled?" · Hủy":""}</Text></View>)}</View>:screen==="other"?<View style={s.card}><Text style={s.title}>Năm học và tài khoản</Text><Text style={s.note}>CheckInApp</Text>{years.map(y=><Button key={y.id} secondary onPress={()=>{setSession(null);setPreferredClass("");setYearId(y.id);loadSessions(y.id);}}>{y.name}{yearId===y.id?" ✓":""}</Button>)}<Button secondary onPress={async()=>{await SecureStore.deleteItemAsync("ci-class-"+user.id);setPreferredClass("");Alert.alert("Đã xóa lựa chọn đã nhớ");}}>Xóa lớp đã nhớ</Button><Button onPress={()=>logout()}>Đăng xuất</Button></View>:screen==="home"?<View style={s.card}><Text style={s.title}>Tổng quan</Text><Text style={s.note}>Năm học: {years.find(y=>y.id===yearId)?.name||"Chọn trong Khác"}</Text><Button onPress={()=>{setScreen("hs");setSession(null);}}>Điểm danh thiếu nhi</Button><Button onPress={()=>{setScreen("glv");setSession(null);}}>Điểm danh giáo lý viên</Button></View>:session ? (
           <>
             <Pressable
               onPress={() => {
@@ -598,7 +555,7 @@ export default function App() {
               {(tab === "recent" ? recent : missing).map((st) => (
                 <View key={st.studentId} style={s.row}>
                   <View style={{ flex: 1 }}>
-                    <Image source={{uri:BASE+"/people/students/"+st.studentId+"/avatar",headers:{Authorization:"Bearer "+token}}} style={{width:40,height:40,borderRadius:20,backgroundColor:T.border}}/><Text style={s.name}>{[st.saintName,st.fullName].filter(Boolean).join(" ")}</Text>
+                    <Text style={s.name}>{[st.saintName,st.fullName].filter(Boolean).join(" ")}</Text>
                     <Text style={s.note}>
                       {st.code} · {st.saintName || "Chưa có Tên Thánh"}
                     </Text>
@@ -617,7 +574,7 @@ export default function App() {
                 Buổi đang mở: chưa đến chưa kết luận là vắng.
               </Text>
             </View>}
-            {screen==="glv" && session.catechistAttendanceEnabled !== false && <View style={s.card}><Text style={s.heading}>Giáo lý viên</Text>{teacherRoster.map(t => <View key={t.id} style={s.row}><Image source={{uri:BASE+"/people/catechists/"+t.id+"/avatar",headers:{Authorization:"Bearer "+token}}} style={{width:40,height:40,borderRadius:20,backgroundColor:T.border}}/><View style={{flex:1}}><Text style={s.name}>{[t.saintName,t.fullName].filter(Boolean).join(" ")}</Text><Text style={s.note}>{t.saintName || ""}</Text></View><Text style={s.note}>{t.record ? time(t.record.checkedInAtUtc) : "Chưa đến"}</Text></View>)}{!teacherRoster.length && <Text style={s.note}>Chưa có giáo lý viên được phân công.</Text>}</View>}
+            {screen==="glv" && session.catechistAttendanceEnabled !== false && <View style={s.card}><Text style={s.heading}>Giáo lý viên</Text>{teacherRoster.map(t => <View key={t.id} style={s.row}><View style={{flex:1}}><Text style={s.name}>{[t.saintName,t.fullName].filter(Boolean).join(" ")}</Text><Text style={s.note}>{t.saintName || ""}</Text></View><Text style={s.note}>{t.record ? time(t.record.checkedInAtUtc) : "Chưa đến"}</Text></View>)}{!teacherRoster.length && <Text style={s.note}>Chưa có giáo lý viên được phân công.</Text>}</View>}
           </>
         ) : (
           <>

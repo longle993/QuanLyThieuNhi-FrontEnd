@@ -2,7 +2,7 @@
   "expo": {
     "name": "CheckInApp",
     "slug": "checkinapp",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "ios": {
@@ -13,6 +13,7 @@
     },
     "android": {
       "package": "com.checkinapp.mobile",
+      "versionCode": 4,
       "permissions": [
         "CAMERA"
       ]
