@@ -13,3 +13,8 @@
 .ops-notice { padding: .6rem; background: var(--primary-light, #f9eaf0); }
 .checkin-ops button { cursor: pointer; padding: .45rem .65rem; border: 1px solid var(--primary, #781f36); color: var(--primary, #781f36); border-radius: .45rem; }
 .checkin-ops button:disabled { opacity: .6; cursor: wait; }
+
+.ops-report-table { overflow-x: auto; }
+.ops-report-table table { width: 100%; border-collapse: collapse; }
+.ops-report-table th, .ops-report-table td { text-align: left; white-space: nowrap; padding: .55rem .65rem; border-bottom: 1px solid var(--border, #ded6da); }
+.ops-report-table th { font-weight: 650; }

@@ -11,3 +11,9 @@ Mở /checkin-ops trên Web CheckInApp. Trang này dùng tài khoản đã kích
 ## Sử dụng
 
 Chọn năm học và lớp. Có thể thêm nhiều khung lịch trong tuần, tạo ngoại lệ và sinh buổi trong một khoảng ngày. Dùng mục Phân công và chuyển lớp để thay đổi theo ngày hiệu lực. Mở một buổi để xem roster, sửa điểm danh và xem nhật ký. Khi gặp 409, mở lại lịch hoặc người cần sửa để lấy phiên bản mới nhất.
+
+## Báo cáo điểm danh
+
+Sau khi được cấp quyền BUOI_DIEM_DANH:REPORT, chọn năm học để xem báo cáo. Có thể chọn thêm lớp, khoảng ngày và nhóm thiếu nhi hoặc giáo lý viên. Báo cáo chuyên cần hiển thị số buổi dự kiến, có mặt và vắng. Báo cáo giờ hiển thị lượt đi muộn hoặc về sớm, số phút và dấu đã chỉnh.
+
+Dữ liệu lấy từ buổi đã kết thúc và danh sách của chính buổi đó. Khi chưa có giờ ra, cột giờ ra hiển thị trống và lượt đó không tính về sớm. Nếu đồng thời đi muộn và về sớm, cùng một lượt xuất hiện một lần.

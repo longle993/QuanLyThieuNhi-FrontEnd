@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { createOpsClient, utcFromVietnamInput, vietnamInput } from "./checkinOpsApi";
+import CheckInReports from "./CheckInReports.jsx";
 import "./checkinOps.css";
 
 const api = createOpsClient();
@@ -247,6 +248,7 @@ export default function CheckInOps() {
     }
   }
   const data = catalog.data ?? lastCatalog;
+  const reportYear = data?.years?.find((year) => year.id === yearId);
   return <main className="checkin-ops">
     <header><h1>Vận hành điểm danh</h1>
       {user && <div className="ops-actions"><span>{user.fullName || user.email}</span>
@@ -272,6 +274,8 @@ export default function CheckInOps() {
           <Options rows={data?.classes?.filter((item) => item.yearId === yearId)} /></select></Field>
       </div>
       {catalog.error && <p role="alert">{catalog.error}</p>}
+      {reportYear && user.permissions?.includes("BUOI_DIEM_DANH:REPORT") &&
+        <CheckInReports key={yearId + ":" + classId} api={api} year={reportYear} classId={classId} revision={revision} />}
       {classId && <div className="ops-grid" key={classId}>
         <SchedulePanel schedules={schedules} scope={scope} can={can} mutate={mutate} date={date} />
         <PeoplePanel catalog={data} assignments={assignments} scope={scope} can={can} mutate={mutate} date={date} setDate={setDate} />
