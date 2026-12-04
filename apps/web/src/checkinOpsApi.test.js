@@ -6,6 +6,8 @@ test("converts Vietnam wall time and handles ISO offset timestamps", () => {
   assert.equal(utcFromVietnamInput("2026-12-04T07:15"), "2026-12-04T00:15:00.000Z");
   assert.equal(vietnamInput("2026-12-04T00:15:00+00:00"), "2026-12-04T07:15");
   assert.equal(vietnamInput(null), "");
+  const original = "2026-12-04T00:15:37.124+00:00";
+  assert.equal(utcFromVietnamInput(vietnamInput(original), original), original);
 });
 
 test("refreshes the CSRF token across cookie sign-in and sends it only on writes", async () => {

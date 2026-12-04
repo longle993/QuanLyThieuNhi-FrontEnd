@@ -6,6 +6,10 @@ export default defineConfig({
   preview: {
     allowedHosts: ["longle993.io.vn"],
     proxy: {
+      "/api/checkin-ops": {
+        target: process.env.CHECKIN_OPS_API_URL || "http://127.0.0.1:5020",
+        changeOrigin: true,
+      },
       "/api": {
         target: process.env.API_URL || "http://127.0.0.1:5083",
         changeOrigin: true,
@@ -17,6 +21,10 @@ export default defineConfig({
     strictPort: true,
     allowedHosts: ["longle993.io.vn"],
     proxy: {
+      "/api/checkin-ops": {
+        target: process.env.CHECKIN_OPS_API_URL || "http://127.0.0.1:5020",
+        changeOrigin: true,
+      },
       "/api": {
         target: process.env.API_URL || "http://127.0.0.1:5080",
         changeOrigin: true,

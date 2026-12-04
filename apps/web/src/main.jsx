@@ -823,6 +823,8 @@ function App() {
     </Context.Provider>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+const CheckInOps = React.lazy(() => import("./CheckInOps"));
+const isOps = window.location.pathname.replace(/\/+$/, "") === "/checkin-ops";
+createRoot(document.getElementById("root")).render(isOps ? <React.Suspense fallback={<p>Đang tải…</p>}><CheckInOps /></React.Suspense> : <App />);
 
 export {useApp,useData,query,nameCell,rate,Status,statusNames,permissionLabels,Editor,previewDays};
