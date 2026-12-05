@@ -8,3 +8,12 @@ export function reportPath(kind, filters, page) {
   if (kind === "timing" && violation) query.set("violation", violation);
   return "/reports/" + kind + "?" + query.toString();
 }
+
+export function reportCsv(headers, rows) {
+  const quote = (value) => {
+    const text = String(value ?? "");
+    const safe = /^[\t\r\n]|^[\s\uFEFF]*[=+@-]/u.test(text) ? "'" + text : text;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  };
+  return "\uFEFF" + [headers, ...rows].map((row) => row.map(quote).join(",")).join("\r\n");
+}

@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { vietnamInput } from "./checkinOpsApi";
-import { reportPath } from "./checkinReports.js";
+import { reportPath, reportCsv } from "./checkinReports.js";
 
 const who = (row) => [row.saintName, row.fullName].filter(Boolean).join(" ");
 const group = (row) => row.personType === "Catechist" ? "Giáo lý viên" : "Thiếu nhi";
@@ -31,6 +31,8 @@ export default function CheckInReports({ api, year, classId, revision }) {
   const [kind, setKind] = useState("attendance");
   const [filters, setFilters] = useState({ fromDate: initial, untilDate: initial, personType: "", violation: "" });
   const [page, setPage] = useState(1);
+  const [exportStatus, setExportStatus] = useState(null);
+  const [history, setHistory] = useState(null);
   const [state, setState] = useState({ loading: true });
   const [queryRevision, setQueryRevision] = useState(0);
   const timing = kind === "timing";
@@ -47,6 +49,18 @@ export default function CheckInReports({ api, year, classId, revision }) {
     return () => { active = false; };
   }, [api, path, revision, queryRevision]);
 
+  async function openHistory(person) {
+    const query = new URLSearchParams({ yearId: year.id, fromDate: filters.fromDate, untilDate: filters.untilDate, personId: person.personId, personType: person.personType });
+    if (classId) query.set("classId", classId);
+    setHistory({ person, loading: true, path });
+    try {
+      const result = await api("/reports/history?" + query);
+      setHistory((current) => current?.person === person ? { person, items: result.items, path } : current);
+    } catch (error) {
+      setHistory((current) => current?.person === person ? { person, error: error.message, path } : current);
+    }
+  }
+
   const update = (key, value) => {
     setFilters((old) => ({ ...old, [key]: value }));
     setPage(1);
@@ -54,6 +68,28 @@ export default function CheckInReports({ api, year, classId, revision }) {
   const { data, loading, error } = state.path === path ? state : { loading: !!path };
   const columns = timing ? timingColumns : attendanceColumns;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  async function exportReport() {
+    setExportStatus({ busy: true });
+    const query = { ...filters, yearId: year.id, classId };
+    try {
+      const rows = [];
+      const pageCount = Math.max(1, Math.ceil(data.total / data.pageSize));
+      for (let current = 1; current <= pageCount; current++) {
+        const result = await api(reportPath(kind, query, current));
+        rows.push(...result.items.map((row) => columns.map(([, read]) => read(row))));
+      }
+      const contents = reportCsv(columns.map(([label]) => label), rows);
+      const url = URL.createObjectURL(new Blob([contents], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = timing ? "di-muon-ve-som.csv" : "chuyen-can.csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setExportStatus(null);
+    } catch (error) {
+      setExportStatus({ error: error.message });
+    }
+  }
   const title = useId();
   return <section className="ops-card" aria-labelledby={title}>
     <h2 id={title}>Báo cáo điểm danh</h2>
@@ -75,14 +111,17 @@ export default function CheckInReports({ api, year, classId, revision }) {
     {!valid && <p role="alert">Chọn khoảng ngày hợp lệ.</p>}
     {valid && loading && <p role="status">Đang tải báo cáo…</p>}
     {valid && error && <p role="alert">{error}</p>}
+    {exportStatus?.error && <p role="alert">{exportStatus.error}</p>}
     {valid && data && <>
       <p role="status">{timing
         ? data.total + " lượt · " + data.totalLateMinutes + " phút muộn · " + data.totalEarlyMinutes + " phút về sớm"
         : data.total + " người · " + data.expected + " lượt dự kiến · " + data.present + " có mặt · " + data.absent + " vắng"}</p>
+      <button type="button" disabled={!data.total || !!exportStatus?.busy} onClick={exportReport}>{exportStatus?.busy ? "Đang xuất…" : "Xuất CSV"}</button>
       {data.items.length ? <div className="ops-report-table"><table>
-        <thead><tr>{columns.map(([label]) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <thead><tr>{columns.map(([label]) => <th key={label} scope="col">{label}</th>)}{!timing && <th scope="col">Lịch sử</th>}</tr></thead>
         <tbody>{data.items.map((row) => <tr key={[row.sessionId, row.personType, row.personId].join(":")}>
           {columns.map(([label, read]) => <td key={label}>{read(row)}</td>)}
+          {!timing && <td><button type="button" onClick={() => openHistory(row)}>Xem từng buổi</button></td>}
         </tr>)}</tbody>
       </table></div> : <p>Không có kết quả trong phạm vi đã chọn.</p>}
       <div className="ops-form">
@@ -91,5 +130,11 @@ export default function CheckInReports({ api, year, classId, revision }) {
         <button type="button" disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Trang sau</button>
       </div>
     </>}
+    {history?.path === path && <section aria-label="Lịch sử cá nhân">
+      <h3>{who(history.person)}</h3><button type="button" onClick={() => setHistory(null)}>Đóng lịch sử</button>
+      {history.loading && <p role="status">Đang tải lịch sử…</p>}
+      {history.error && <p role="alert">{history.error}</p>}
+      {history.items?.map((item) => <div key={item.sessionId} className="ops-row"><span>{item.date} · {item.className}</span><span>{item.present ? "Có mặt" : "Vắng"} · {time(item.inAtUtc)} → {time(item.outAtUtc)}</span></div>)}
+    </section>}
   </section>;
 }

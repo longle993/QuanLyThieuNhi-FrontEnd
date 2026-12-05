@@ -53,6 +53,7 @@ import {
 import "./styles.css";
 import "./production.css";
 import { ExcelActions, PresencePanel } from "./extensions";
+import { opensQuanLyThieuNhiWeb } from "./webBackend.js";
 
 const BatchPrint=React.lazy(()=>import("./BatchPrint"));
 const TimingReport=React.lazy(()=>import("./TimingReport"));
@@ -824,7 +825,7 @@ function App() {
   );
 }
 const CheckInOps = React.lazy(() => import("./CheckInOps"));
-const isOps = window.location.pathname.replace(/\/+$/, "") === "/checkin-ops";
+const isOps = opensQuanLyThieuNhiWeb(window.location.pathname, import.meta.env.VITE_CHECKIN_BACKEND);
 createRoot(document.getElementById("root")).render(isOps ? <React.Suspense fallback={<p>Đang tải…</p>}><CheckInOps /></React.Suspense> : <App />);
 
 export {useApp,useData,query,nameCell,rate,Status,statusNames,permissionLabels,Editor,previewDays};

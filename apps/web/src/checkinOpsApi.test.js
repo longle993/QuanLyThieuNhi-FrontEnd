@@ -36,3 +36,21 @@ test("preserves conflict status and API message", async () => {
   );
   await assert.rejects(api("/sessions"), { message: "Dữ liệu đã đổi.", status: 409 });
 });
+
+test("sends FormData unchanged, forwards idempotency and reads workbook downloads", async () => {
+  const file = new FormData();
+  file.append("file", new Blob(["workbook"]), "demo.xlsx");
+  const api = createOpsClient(async (url, options) => {
+    if (url.endsWith("/csrf")) return Response.json({ requestToken: "token" });
+    if (options.method === "POST") {
+      assert.equal(options.body, file);
+      assert.equal(options.headers["Content-Type"], undefined);
+      assert.equal(options.headers["Idempotency-Key"], "request");
+      assert.equal(options.headers["X-CSRF-TOKEN"], "token");
+      return Response.json({ data: { created: 1 } });
+    }
+    return new Response("workbook");
+  });
+  await api("/catalog-admin/classes/import", { method: "POST", body: file, headers: { "Idempotency-Key": "request" } });
+  assert.equal(await (await api("/catalog-admin/classes/export", { blob: true })).text(), "workbook");
+});

@@ -1,5 +1,10 @@
 import React, { useEffect, useId, useState } from "react";
 import { createOpsClient, utcFromVietnamInput, vietnamInput } from "./checkinOpsApi";
+import CheckInOpsOverview from "./CheckInOpsOverview.jsx";
+import CheckInOpsScan from "./CheckInOpsScan.jsx";
+import CheckInOpsAdmin from "./CheckInOpsAdmin.jsx";
+import CheckInOpsAvatar from "./CheckInOpsAvatar.jsx";
+import CheckInOpsCatalog from "./CheckInOpsCatalog.jsx";
 import CheckInReports from "./CheckInReports.jsx";
 import "./checkinOps.css";
 
@@ -20,14 +25,14 @@ function useQuery(path, revision = 0) {
   const [state, setState] = useState({ data: null, error: "" });
   useEffect(() => {
     let current = true;
-    setState({ data: null, error: "" });
+    setState((previous) => previous.path === path ? { ...previous, error: "" } : { path, data: null, error: "" });
     if (path) api(path).then(
-      (data) => { if (current) setState({ data, error: "" }); },
-      (error) => { if (current) setState({ data: null, error: error.message }); },
+      (data) => { if (current) setState({ path, data, error: "" }); },
+      (error) => { if (current) setState({ path, data: null, error: error.message }); },
     );
     return () => { current = false; };
   }, [path, revision]);
-  return state;
+  return state.path === path ? state : { data: null, error: "" };
 }
 
 function Field({ label, children }) {
@@ -158,7 +163,7 @@ function PeoplePanel({ catalog, assignments, scope, can, mutate, date, setDate }
   </section>;
 }
 
-function AttendancePanel({ scope, date, revision, can, mutate }) {
+function AttendancePanel({ scope, date, revision, can, mutate, user, onChanged }) {
   const [fromDate, setFrom] = useState(date);
   const [untilDate, setUntil] = useState(date);
   const [id, setId] = useState("");
@@ -176,15 +181,21 @@ function AttendancePanel({ scope, date, revision, can, mutate }) {
         <Options rows={sessions.data?.items} name={(item) => fmt(item.opensAtUtc) + " · " + (item.cancelled ? "Đã hủy" : item.className)} />
       </select></Field>
     </div>
+    {roster.data?.session && <CheckInOpsScan api={api} user={user} yearId={scope.yearId} classId={scope.classId} session={roster.data.session} revision={revision} onChanged={onChanged} />}
     {(sessions.error || roster.error) && <p role="alert">{sessions.error || roster.error}</p>}
     {[[roster.data?.students, "Thiếu nhi"], [roster.data?.catechists, "Giáo lý viên"]].map(([rows, label]) => rows && <div key={label}>
       <h3>{label}</h3>
       {rows.length === 0 && <p>Danh sách trống.</p>}
-      {rows.map((row) => <div className="ops-row" key={row.personId}>
-        <div><strong>{personName(row)}</strong>
-          <small>{row.record?.present ? "Có mặt" : "Vắng"} · {fmt(row.record?.checkedInAtUtc)} → {fmt(row.record?.checkedOutAtUtc)}</small></div>
-        {can("correct") && <button onClick={() => { setPresent(!!row.record?.present); setEditing(row); }}>Chỉnh điểm danh</button>}
-      </div>)}
+      {rows.map((row) => {
+        const resource = row.personType === "Student" ? "THIEUNHI" : "GIAO_LY_VIEN";
+        return <div className="ops-row" key={row.personId}>
+          {user.permissions?.includes(resource + ":VIEW") && <CheckInOpsAvatar
+            api={api} sessionId={id} person={row} canEdit={user.permissions.includes(resource + ":UPDATE")} />}
+          <div><strong>{personName(row)}</strong>
+            <small>{row.record?.present ? "Có mặt" : "Vắng"} · {fmt(row.record?.checkedInAtUtc)} → {fmt(row.record?.checkedOutAtUtc)}</small></div>
+          {can("correct") && <button onClick={() => { setPresent(!!row.record?.present); setEditing(row); }}>Chỉnh điểm danh</button>}
+        </div>;
+      })}
     </div>)}
     {editing && <ActionForm key={editing.personType + editing.personId + (editing.record?.version || "")} label="Lưu chỉnh sửa" submit={async (values) => {
       const done = await mutate("/sessions/" + id + "/corrections/" + editing.personType + "/" + editing.personId, "PUT", {
@@ -216,10 +227,13 @@ export default function CheckInOps() {
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
   const [date, setDate] = useState(today);
+  const [section, setSection] = useState("overview");
   const [yearId, setYearId] = useState("");
   const [classId, setClassId] = useState("");
   const scope = { yearId, classId };
   const can = (key) => user?.permissions?.includes(permission[key]);
+  const layout = useQuery(user && section === "overview" ? "/dashboard-layout" : null, revision);
+  const branding = useQuery("/branding", revision);
   const catalog = useQuery(user ? "/catalog?" + asQuery({ ...scope, onDate: date }) : null, revision);
   const [lastCatalog, setLastCatalog] = useState(null);
   const schedules = useQuery(user && classId ? "/schedules?" + asQuery(scope) : null, revision);
@@ -250,7 +264,7 @@ export default function CheckInOps() {
   const data = catalog.data ?? lastCatalog;
   const reportYear = data?.years?.find((year) => year.id === yearId);
   return <main className="checkin-ops">
-    <header><h1>Vận hành điểm danh</h1>
+    <header><div className="ops-brand">{branding.data?.logoUrl && <img src={branding.data.logoUrl} alt="" width="40" height="40" />}<h1>{branding.data?.name || "Vận hành điểm danh"}</h1></div>
       {user && <div className="ops-actions"><span>{user.fullName || user.email}</span>
         <button onClick={async () => { if (await mutate("/auth/logout", "POST")) { setUser(null); setYearId(""); setClassId(""); setNotice(""); } }}>Đăng xuất</button>
       </div>}
@@ -267,6 +281,10 @@ export default function CheckInOps() {
       </ActionForm>
     </section>}
     {user && <>
+      <nav className="ops-nav" aria-label="Chức năng CheckInApp">
+        {[["overview", "Tổng quan"], ["attendance", "Điểm danh"], ["catalog", "Danh mục và Excel"], ["reports", "Báo cáo"], ["admin", "Tài khoản"]].map(([key, label]) =>
+          <button key={key} type="button" aria-pressed={section === key} onClick={() => setSection(key)}>{label}</button>)}
+      </nav>
       <div className="ops-card ops-form">
         <Field label="Năm học"><select value={yearId} onChange={(event) => { setYearId(event.target.value); setClassId(""); }}>
           <Options rows={data?.years} /></select></Field>
@@ -274,12 +292,15 @@ export default function CheckInOps() {
           <Options rows={data?.classes?.filter((item) => item.yearId === yearId)} /></select></Field>
       </div>
       {catalog.error && <p role="alert">{catalog.error}</p>}
-      {reportYear && user.permissions?.includes("BUOI_DIEM_DANH:REPORT") &&
+      {section === "overview" && <CheckInOpsOverview api={api} layout={layout.data} catalog={data} selectedClass={data?.classes?.find((item) => item.id === classId)} openSection={setSection} onChanged={() => setRevision((value) => value + 1)} />}
+      {section === "admin" && <CheckInOpsAdmin api={api} user={user} onChanged={() => setRevision((value) => value + 1)} />}
+      {section === "catalog" && <CheckInOpsCatalog api={api} user={user} yearId={yearId} classId={classId} onChanged={() => setRevision((value) => value + 1)} />}
+      {section === "reports" && reportYear && user.permissions?.includes("BUOI_DIEM_DANH:REPORT") &&
         <CheckInReports key={yearId + ":" + classId} api={api} year={reportYear} classId={classId} revision={revision} />}
-      {classId && <div className="ops-grid" key={classId}>
+      {section === "attendance" && classId && <div className="ops-grid" key={classId}>
         <SchedulePanel schedules={schedules} scope={scope} can={can} mutate={mutate} date={date} />
         <PeoplePanel catalog={data} assignments={assignments} scope={scope} can={can} mutate={mutate} date={date} setDate={setDate} />
-        <AttendancePanel scope={scope} date={date} revision={revision} can={can} mutate={mutate} />
+        <AttendancePanel scope={scope} date={date} revision={revision} can={can} mutate={mutate} user={user} onChanged={() => setRevision((value) => value + 1)} />
       </div>}
     </>}
   </main>;
