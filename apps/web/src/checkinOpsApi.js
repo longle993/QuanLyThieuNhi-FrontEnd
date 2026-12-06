@@ -1,5 +1,17 @@
 const prefix = "/api/checkin-ops";
 
+export const schoolYearCrudPath = "/api/NamHoc";
+
+export async function loadSchoolYears(api) {
+  const result = await api(schoolYearCrudPath);
+  return result.data;
+}
+
+export function submitCatalogBulkDelete(api, resource, ids, commit) {
+  const path = resource === "years" ? schoolYearCrudPath : "/catalog-admin/" + resource;
+  return api(path + "/bulk/" + (commit ? "delete" : "preview"), { method: "POST", body: { ids } });
+}
+
 export function createOpsClient(fetcher = fetch) {
   let csrf;
   async function send(path, { method = "GET", body, headers: extraHeaders = {}, blob = false } = {}) {
@@ -12,7 +24,7 @@ export function createOpsClient(fetcher = fetch) {
     }
     if (body !== undefined && !multipart) headers["Content-Type"] = "application/json";
 
-    const response = await fetcher(prefix + path, {
+    const response = await fetcher(path.startsWith("/api/") ? path : prefix + path, {
       method, headers, credentials: "same-origin",
       ...(body !== undefined ? { body: multipart ? body : JSON.stringify(body) } : {}),
     });

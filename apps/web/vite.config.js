@@ -6,7 +6,7 @@ export default defineConfig({
   preview: {
     allowedHosts: ["longle993.io.vn"],
     proxy: {
-      "/api/checkin-ops": {
+      "^/api/(checkin-ops|ThieuNhi|GiaoLyVien|Lop|NamHoc|Dashboard)([/?]|$)": {
         target: process.env.CHECKIN_OPS_API_URL || "http://127.0.0.1:5020",
         changeOrigin: true,
       },
@@ -21,7 +21,7 @@ export default defineConfig({
     strictPort: true,
     allowedHosts: ["longle993.io.vn"],
     proxy: {
-      "/api/checkin-ops": {
+      "^/api/(checkin-ops|ThieuNhi|GiaoLyVien|Lop|NamHoc|Dashboard)([/?]|$)": {
         target: process.env.CHECKIN_OPS_API_URL || "http://127.0.0.1:5020",
         changeOrigin: true,
       },

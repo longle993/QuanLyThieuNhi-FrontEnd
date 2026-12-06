@@ -18,7 +18,7 @@ export default function CheckInOpsOverview({ api, layout, catalog, selectedClass
   async function save() {
     setBusy(true);
     try {
-      await api("/dashboard-layout", { method: "PUT", body: { widgets: draft } });
+      await api("/api/Dashboard/layout", { method: "PUT", body: { widgets: draft } });
       setDraft(null);
       setError("");
       onChanged();

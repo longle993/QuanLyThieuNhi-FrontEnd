@@ -6,9 +6,11 @@ import CheckInOpsAdmin from "./CheckInOpsAdmin.jsx";
 import CheckInOpsAvatar from "./CheckInOpsAvatar.jsx";
 import CheckInOpsCatalog from "./CheckInOpsCatalog.jsx";
 import CheckInReports from "./CheckInReports.jsx";
+import { loadAttendanceCatalog } from "./attendanceCatalogApi.js";
 import "./checkinOps.css";
 
 const api = createOpsClient();
+const loadCatalog = (query) => loadAttendanceCatalog(api, query);
 const today = () => vietnamInput(new Date()).slice(0, 10);
 const asQuery = (values) => new URLSearchParams(Object.entries(values).filter(([, value]) => value)).toString();
 const fmt = (value) => vietnamInput(value).replace("T", " ") || "—";
@@ -21,17 +23,17 @@ const permission = {
   assignUpdate: "PHAN_CONG_GIAO_LY_VIEN:UPDATE",
 };
 
-function useQuery(path, revision = 0) {
+function useQuery(path, revision = 0, load = api) {
   const [state, setState] = useState({ data: null, error: "" });
   useEffect(() => {
     let current = true;
     setState((previous) => previous.path === path ? { ...previous, error: "" } : { path, data: null, error: "" });
-    if (path) api(path).then(
+    if (path) load(path).then(
       (data) => { if (current) setState({ path, data, error: "" }); },
       (error) => { if (current) setState({ path, data: null, error: error.message }); },
     );
     return () => { current = false; };
-  }, [path, revision]);
+  }, [path, revision, load]);
   return state.path === path ? state : { data: null, error: "" };
 }
 
@@ -232,9 +234,9 @@ export default function CheckInOps() {
   const [classId, setClassId] = useState("");
   const scope = { yearId, classId };
   const can = (key) => user?.permissions?.includes(permission[key]);
-  const layout = useQuery(user && section === "overview" ? "/dashboard-layout" : null, revision);
+  const layout = useQuery(user && section === "overview" ? "/api/Dashboard/layout" : null, revision);
   const branding = useQuery("/branding", revision);
-  const catalog = useQuery(user ? "/catalog?" + asQuery({ ...scope, onDate: date }) : null, revision);
+  const catalog = useQuery(user ? asQuery({ ...scope, onDate: date }) : null, revision, loadCatalog);
   const [lastCatalog, setLastCatalog] = useState(null);
   const schedules = useQuery(user && classId ? "/schedules?" + asQuery(scope) : null, revision);
   const assignments = useQuery(user && classId && can("assignView") ? "/assignments?" + asQuery(scope) : null, revision);
@@ -261,7 +263,7 @@ export default function CheckInOps() {
       return false;
     }
   }
-  const data = catalog.data ?? lastCatalog;
+  const data = catalog.data ?? (lastCatalog && { years: lastCatalog.years, classes: lastCatalog.classes });
   const reportYear = data?.years?.find((year) => year.id === yearId);
   return <main className="checkin-ops">
     <header><div className="ops-brand">{branding.data?.logoUrl && <img src={branding.data.logoUrl} alt="" width="40" height="40" />}<h1>{branding.data?.name || "Vận hành điểm danh"}</h1></div>

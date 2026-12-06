@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { classExcelScope, loadClasses } from "./classCatalogApi.js";
+import { loadSchoolYears, schoolYearCrudPath, submitCatalogBulkDelete } from "./checkinOpsApi.js";
 
 const resources = {
   years: { label: "Năm học", permission: "NAM_HOC", fields: ["tenNamHoc", "tuNgay", "denNgay"] },
@@ -68,14 +70,18 @@ function ExcelTools({ api, path, resource, yearId, classId, can, onChanged }) {
   const canExport = can(resource, "EXPORT");
   if (!config.template || (!canImport && !canExport)) return null;
 
-  const scope = { templateId: config.template, yearId: resource === "catechists" ? null : yearId };
+  const classScope = resource === "classes" ? classExcelScope(yearId) : null;
+  const excelPath = classScope?.path ?? path;
+  const yearQuery = classScope?.yearQuery ?? (resource === "students" ? { namHocId: yearId } : {});
+  const scope = { templateId: config.template, ...yearQuery };
   async function download(template) {
     setBusy(true);
     setNote("");
     try {
-      const query = params({ ...scope, classId: !template && resource === "students" ? classId : null,
-        phanNganh: template ? null : branch, status: template ? null : status });
-      const blob = await api(path + (template ? "/import/template" : "/export") + query, { blob: true });
+      const query = params(template ? { templateId: config.template } : {
+        ...scope, lopId: resource === "students" ? classId : null, phanNganh: branch, status,
+      });
+      const blob = await api(excelPath + (template ? "/import/template" : "/export") + query, { blob: true });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -101,7 +107,7 @@ function ExcelTools({ api, path, resource, yearId, classId, can, onChanged }) {
     const body = new FormData();
     body.append("file", file);
     try {
-      const response = await api(path + (commit ? "/import" : "/import/validate") + params({ ...scope, mode }),
+      const response = await api(excelPath + (commit ? "/import" : "/import/validate") + params({ ...scope, mode }),
         { method: "POST", body, headers: commit ? { "Idempotency-Key": requestKey } : {} });
       setPreview(response.data);
       if (commit && response.data.committed) {
@@ -174,6 +180,8 @@ export default function CheckInOpsCatalog({ api, user, yearId, classId, onChange
 
 function CatalogTable({ api, resource, yearId, classId, onChanged, can }) {
   const path = "/catalog-admin/" + resource;
+  const profilePath = resource === "students" ? "/api/ThieuNhi" : resource === "catechists" ? "/api/GiaoLyVien" : null;
+  const crudPath = resource === "years" ? schoolYearCrudPath : resource === "classes" ? "/api/Lop" : profilePath ?? path;
   const [rows, setRows] = useState(null);
   const [classes, setClasses] = useState([]);
   const [editing, setEditing] = useState(null);
@@ -190,19 +198,25 @@ function CatalogTable({ api, resource, yearId, classId, onChanged, can }) {
 
   useEffect(() => {
     let active = true;
-    const listScope = resource === "students" ? { yearId, classId } : resource === "classes" ? { yearId } : {};
-    if (canView) setRows(null);
-    if (canView) api(path + params(listScope)).then(
-      (result) => { if (active) setRows(result); },
-      (reason) => { if (active) { setRows([]); setError(reason.message); } },
-    );
+    const listScope = resource === "students" ? { yearId, classId } : {};
+    if (canView) {
+      setRows(null);
+      const load = resource === "classes"
+        ? loadClasses(api, yearId)
+        : resource === "years" ? loadSchoolYears(api)
+        : api(crudPath + params(listScope)).then((result) => result.data);
+      load.then(
+        (result) => { if (active) setRows(result); },
+        (reason) => { if (active) { setRows([]); setError(reason.message); } },
+      );
+    }
     if (resource === "students" && yearId && canViewClasses)
-      api("/catalog-admin/classes" + params({ yearId })).then(
+      loadClasses(api, yearId).then(
         (result) => { if (active) setClasses(result); },
         (reason) => { if (active) setError(reason.message); },
       );
     return () => { active = false; };
-  }, [api, path, resource, yearId, classId, revision, canView, canViewClasses]);
+  }, [api, crudPath, profilePath, resource, yearId, classId, revision, canView, canViewClasses]);
 
   function changed() {
     setRevision((value) => value + 1);
@@ -215,7 +229,7 @@ function CatalogTable({ api, resource, yearId, classId, onChanged, can }) {
     setBusy(true);
     setError("");
     try {
-      await api(path + (id ? "/" + id : ""), { method, body });
+      await api(crudPath + (id ? "/" + id : ""), { method, body });
       setEditing(null);
       setRemoving(null);
       changed();
@@ -227,8 +241,7 @@ function CatalogTable({ api, resource, yearId, classId, onChanged, can }) {
     setBusy(true);
     setError("");
     try {
-      const result = await api(path + "/bulk/" + (commit ? "delete" : "preview"),
-        { method: "POST", body: { ids: selection } });
+      const result = await submitCatalogBulkDelete(api, resource, selection, commit);
       if (commit) changed();
       else setPreview(result);
     } catch (reason) {
@@ -251,7 +264,7 @@ function CatalogTable({ api, resource, yearId, classId, onChanged, can }) {
   const pageRows = filtered?.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return <>
-    <ExcelTools {...{ api, path, resource, yearId, classId, can }} onChanged={changed} />
+    <ExcelTools {...{ api, path: profilePath ?? path, resource, yearId, classId, can }} onChanged={changed} />
     {error && <p role="alert">{error} <button type="button" onClick={() => { setError(""); setRevision((value) => value + 1); }}>Tải lại</button></p>}
     {canView && <>
       <div className="ops-form">
